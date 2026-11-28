@@ -1,0 +1,842 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>مُصلح تشويه وزنة الصوت (Float Peak Fixer)</title>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/lamejs@1.2.1/lame.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/mp4box@0.5.2/dist/mp4box.all.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/mp4-muxer@5.1.3/build/mp4-muxer.min.js"></script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&family=Inter:wght@400;500;600;700&display=swap');
+    body {
+      font-family: 'Cairo', 'Inter', system-ui, -apple-system, sans-serif;
+      background-color: #090d16;
+      color: #f1f5f9;
+    }
+    .font-mono-num {
+      font-family: 'Inter', ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-variant-numeric: tabular-nums;
+    }
+  </style>
+</head>
+<body class="min-h-screen antialiased selection:bg-emerald-500/30 selection:text-emerald-200">
+
+  <!-- Toast Container -->
+  <div id="toastContainer" class="fixed bottom-4 left-4 right-4 sm:right-auto sm:w-96 z-50 flex flex-col gap-2 pointer-events-none"></div>
+
+  <!-- Header -->
+  <header class="border-b border-slate-800/80 bg-slate-950/80 backdrop-blur-md sticky top-0 z-30">
+    <div class="max-w-3xl mx-auto px-4 py-3.5 flex items-center justify-between gap-3">
+      <div class="flex items-center gap-3 min-w-0">
+        <div class="w-10 h-10 rounded-xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center shrink-0">
+          <i data-lucide="shield-check" class="w-5 h-5 text-emerald-400"></i>
+        </div>
+        <div class="min-w-0">
+          <h1 class="text-base sm:text-lg font-extrabold text-white truncate">مُصلح زنة وتشويه الفويس والفيديو</h1>
+          <p class="text-xs text-slate-400 truncate">ينزل مستوى الصوت في وضع Float تحت -1.5dB محلياً 100% على جهازك</p>
+        </div>
+      </div>
+      <button id="openGuideBtn" type="button" class="inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition shrink-0">
+        <i data-lucide="github" class="w-3.5 h-3.5"></i>
+        <span>نشر على GitHub</span>
+      </button>
+    </div>
+  </header>
+
+  <main class="max-w-3xl mx-auto px-4 py-6 space-y-5">
+
+    <!-- Upload Dropzone -->
+    <section id="uploadSection">
+      <label for="fileInput" id="dropZone" class="group relative flex flex-col items-center justify-center w-full p-8 sm:p-12 rounded-2xl border-2 border-dashed border-slate-700 hover:border-emerald-500/70 bg-slate-900/60 hover:bg-slate-900 transition cursor-pointer text-center">
+        <input id="fileInput" type="file" accept="audio/*,video/*,.opus,.ogg,.mp3,.wav,.m4a,.aac,.mp4,.mov" class="hidden" />
+        <div class="w-16 h-16 rounded-2xl bg-emerald-500/10 border border-emerald-500/25 flex items-center justify-center mb-4 group-hover:scale-105 transition">
+          <i data-lucide="upload-cloud" class="w-8 h-8 text-emerald-400"></i>
+        </div>
+        <h2 class="text-lg sm:text-xl font-bold text-white mb-1.5">ارفع الفويس أو الفيديو لإصلاح الصوت فوراً</h2>
+        <p class="text-sm text-slate-400 max-w-md mb-5">
+          يدعم فويسات واتساب <span class="text-slate-200 font-semibold font-mono-num">OPUS</span> وملفات <span class="text-slate-200 font-semibold font-mono-num">MP3, WAV, M4A</span> والفيديو <span class="text-slate-200 font-semibold font-mono-num">MP4, MOV</span>. يضبط القمم العالية فوق <span class="font-mono-num text-rose-300">0 dB</span> ويرجع الصوت نضيف تماماً.
+        </p>
+        <div class="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-bold shadow-lg shadow-emerald-950/50 transition">
+          <i data-lucide="folder-open" class="w-4 h-4"></i>
+          اختيار ملف الآن
+        </div>
+      </label>
+    </section>
+
+    <!-- Loader -->
+    <section id="loadingSection" class="hidden rounded-2xl bg-slate-900 border border-slate-800 p-10 text-center space-y-4">
+      <div class="w-12 h-12 rounded-full border-4 border-slate-700 border-t-emerald-400 animate-spin mx-auto"></div>
+      <div>
+        <h3 id="loadingTitle" class="text-base font-bold text-white">جاري فحص وضبط مستوى الصوت محلياً...</h3>
+        <p class="text-xs text-slate-400 mt-1">كل المعالجة بتتم داخل متصفح جهازك بدون رفع أي ملف</p>
+      </div>
+    </section>
+
+    <!-- Result Workspace -->
+    <section id="workspaceSection" class="hidden space-y-4">
+
+      <!-- File Header + Before/After Peak Diagnostics -->
+      <div class="rounded-2xl bg-slate-900 border border-slate-800 p-4 sm:p-5 space-y-4">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div class="flex items-center gap-3 min-w-0">
+            <div id="fileTypeIcon" class="w-11 h-11 rounded-xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center shrink-0 text-emerald-400">
+              <i data-lucide="file-audio" class="w-5 h-5"></i>
+            </div>
+            <div class="min-w-0">
+              <h2 id="fileNameDisplay" class="text-sm sm:text-base font-bold text-white truncate">voice.opus</h2>
+              <div class="text-xs text-slate-400 font-mono-num">
+                <span id="fileDurationDisplay">00:00</span> • <span id="fileMetaDisplay">48000 Hz</span>
+              </div>
+            </div>
+          </div>
+          <button id="changeFileBtn" type="button" class="self-start sm:self-center px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold border border-slate-700 transition inline-flex items-center gap-1.5 shrink-0">
+            <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>
+            ملف آخر
+          </button>
+        </div>
+
+        <!-- 3 Diagnostic Stat Cards -->
+        <div class="grid grid-cols-3 gap-2.5">
+          <div class="p-3 rounded-xl bg-slate-950 border border-slate-800 text-center">
+            <div class="text-[11px] text-slate-400">قمة الصوت قبل</div>
+            <div id="statOrigPeak" class="text-sm sm:text-base font-extrabold font-mono-num text-rose-400 mt-0.5">+0.0 dB</div>
+          </div>
+          <div class="p-3 rounded-xl bg-slate-950 border border-slate-800 text-center">
+            <div class="text-[11px] text-slate-400">عينات فوق السقف</div>
+            <div id="statClipped" class="text-sm sm:text-base font-extrabold font-mono-num text-amber-400 mt-0.5">0</div>
+          </div>
+          <div class="p-3 rounded-xl bg-emerald-950/30 border border-emerald-500/30 text-center">
+            <div class="text-[11px] text-emerald-300">قمة الصوت بعد</div>
+            <div id="statFixedPeak" class="text-sm sm:text-base font-extrabold font-mono-num text-emerald-400 mt-0.5">-1.5 dB</div>
+          </div>
+        </div>
+
+        <!-- Status Diagnosis Message -->
+        <div id="diagnosisBanner" class="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/25 text-xs text-emerald-200 font-semibold leading-relaxed">
+          تم خفض مستوى الصوت في وضع Float بنجاح وإرجاع القمم السليمة تحت -1.5 dB بدون أي تشويه.
+        </div>
+
+        <!-- Video Export Button (Only when Video is uploaded) -->
+        <div id="videoExportBox" class="hidden space-y-2.5">
+          <button id="downloadVideoBtn" type="button" class="w-full inline-flex items-center justify-center gap-2 px-4 py-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white text-sm sm:text-base font-extrabold shadow-lg shadow-emerald-950/60 transition">
+            <i data-lucide="film" class="w-5 h-5"></i>
+            <span id="videoBtnLabel">تحميل الفيديو بالصوت السليم (MP4 بنفس الجودة)</span>
+          </button>
+          <div id="videoProgressWrap" class="hidden p-3 rounded-xl bg-slate-950 border border-slate-800 space-y-2">
+            <div class="flex items-center justify-between text-xs">
+              <span id="videoProgressText" class="text-emerald-300 font-bold">جاري دمج الصوت السليم مع الفيديو...</span>
+              <span id="videoProgressPct" class="font-mono-num text-slate-400 font-bold">0%</span>
+            </div>
+            <div class="w-full h-2 rounded-full bg-slate-800 overflow-hidden">
+              <div id="videoProgressBar" class="h-full bg-emerald-500 transition-all duration-150" style="width: 0%"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Audio Export Buttons -->
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <button id="downloadMp3Btn" type="button" class="inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-bold shadow-lg shadow-emerald-950/50 transition">
+            <i data-lucide="download" class="w-4 h-4"></i>
+            <span id="mp3BtnLabel">تحميل الصوت السليم (MP3)</span>
+          </button>
+          <button id="downloadWavBtn" type="button" class="inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-100 text-sm font-bold border border-slate-700 transition">
+            <i data-lucide="file-audio" class="w-4 h-4"></i>
+            تحميل بدون ضغط (WAV)
+          </button>
+        </div>
+      </div>
+
+      <!-- Video Preview (Only when video is uploaded) -->
+      <div id="videoPreviewCard" class="hidden rounded-2xl bg-slate-900 border border-slate-800 overflow-hidden">
+        <div class="px-4 py-2.5 border-b border-slate-800 text-xs font-bold text-sky-300 flex items-center gap-1.5">
+          <i data-lucide="video" class="w-4 h-4"></i>
+          معاينة الفيديو بالصوت بعد الإصلاح
+        </div>
+        <div class="bg-black flex justify-center">
+          <video id="videoPreviewEl" muted playsinline class="max-h-60 w-auto object-contain"></video>
+        </div>
+      </div>
+
+      <!-- Live Before / After Player & Waveform -->
+      <div class="rounded-2xl bg-slate-900 border border-slate-800 p-4 space-y-3.5">
+        <div class="flex flex-wrap items-center justify-between gap-2.5">
+          <div class="inline-flex rounded-xl bg-slate-950 p-1 border border-slate-800">
+            <button id="modeFixedBtn" type="button" class="px-3.5 py-1.5 rounded-lg text-xs font-bold transition bg-emerald-600 text-white">
+              بعد الإصلاح (نضيف)
+            </button>
+            <button id="modeClippedBtn" type="button" class="px-3.5 py-1.5 rounded-lg text-xs font-bold transition text-slate-400 hover:text-white">
+              قبل الإصلاح (مقصوص)
+            </button>
+          </div>
+
+          <div class="flex items-center gap-2">
+            <button id="playPauseBtn" type="button" class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition">
+              <i id="playPauseIcon" data-lucide="play" class="w-4 h-4"></i>
+              <span id="playPauseLabel">تشغيل</span>
+            </button>
+            <button id="stopBtn" type="button" class="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition" title="إيقاف">
+              <i data-lucide="square" class="w-4 h-4"></i>
+            </button>
+            <div class="px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-xs font-mono-num text-slate-300">
+              <span id="currentTimeDisplay">00:00.0</span> / <span id="totalTimeDisplay">00:00.0</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="relative rounded-xl bg-slate-950 border border-slate-800 overflow-hidden cursor-pointer select-none" id="waveformWrap">
+          <canvas id="waveformCanvas" class="w-full h-32 block"></canvas>
+          <div class="absolute bottom-2 left-2 flex items-center gap-3 text-[11px] bg-slate-950/85 px-2.5 py-1 rounded-lg border border-slate-800/80 pointer-events-none">
+            <span class="inline-flex items-center gap-1 text-emerald-400"><span class="w-2 h-2 rounded-full bg-emerald-400"></span>الصوت</span>
+            <span class="text-slate-400">اضغط في أي مكان للانتقال</span>
+          </div>
+        </div>
+      </div>
+
+    </section>
+
+  </main>
+
+  <!-- GitHub Pages Guide Modal -->
+  <div id="guideModal" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-slate-900 border border-slate-700 rounded-2xl max-w-lg w-full p-5 space-y-4 shadow-2xl">
+      <div class="flex items-center justify-between">
+        <div class="flex items-center gap-2 text-white font-bold text-base">
+          <i data-lucide="github" class="w-5 h-5 text-emerald-400"></i>
+          إزاي ترفعه على GitHub Pages في دقيقة
+        </div>
+        <button id="closeGuideBtn" type="button" class="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300">
+          <i data-lucide="x" class="w-4 h-4"></i>
+        </button>
+      </div>
+      <ol class="space-y-2.5 text-sm text-slate-300 list-decimal list-inside">
+        <li>اعمل Repository جديد (Public) على <span class="text-white font-semibold">GitHub</span>.</li>
+        <li>ارفع ملف <span class="font-mono-num text-emerald-300 font-semibold">index.html</span> جواه.</li>
+        <li>ادخل على <span class="text-white font-semibold">Settings ← Pages</span> واختر Branch: <span class="font-mono-num text-emerald-300">main</span> ثم <span class="text-white font-semibold">Save</span>.</li>
+        <li>افتح الرابط على موبايلك واعمل <span class="text-white font-semibold">Add to Home screen</span>.</li>
+      </ol>
+      <div class="flex justify-end">
+        <button id="closeGuideOkBtn" type="button" class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold">فهمت</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    if (window.lucide) window.lucide.createIcons();
+
+    const state = {
+      file: null,
+      isVideo: false,
+      videoUrl: null,
+      audioCtx: null,
+      clippedBuffer: null, // Hard-clipped at 1.0 (simulates how Android local players play raw .opus)
+      fixedBuffer: null,   // Float-recovered & normalized cleanly below -1.5 dBFS
+      playMode: 'fixed',   // 'fixed' | 'clipped'
+      isPlaying: false,
+      sourceNode: null,
+      playStartTime: 0,
+      playOffset: 0,
+      rafId: null,
+      isExportingVideo: false
+    };
+
+    const el = {
+      uploadSection: document.getElementById('uploadSection'),
+      dropZone: document.getElementById('dropZone'),
+      fileInput: document.getElementById('fileInput'),
+      loadingSection: document.getElementById('loadingSection'),
+      loadingTitle: document.getElementById('loadingTitle'),
+      workspaceSection: document.getElementById('workspaceSection'),
+      fileTypeIcon: document.getElementById('fileTypeIcon'),
+      fileNameDisplay: document.getElementById('fileNameDisplay'),
+      fileDurationDisplay: document.getElementById('fileDurationDisplay'),
+      fileMetaDisplay: document.getElementById('fileMetaDisplay'),
+      changeFileBtn: document.getElementById('changeFileBtn'),
+      statOrigPeak: document.getElementById('statOrigPeak'),
+      statClipped: document.getElementById('statClipped'),
+      statFixedPeak: document.getElementById('statFixedPeak'),
+      diagnosisBanner: document.getElementById('diagnosisBanner'),
+      videoExportBox: document.getElementById('videoExportBox'),
+      downloadVideoBtn: document.getElementById('downloadVideoBtn'),
+      videoBtnLabel: document.getElementById('videoBtnLabel'),
+      videoProgressWrap: document.getElementById('videoProgressWrap'),
+      videoProgressText: document.getElementById('videoProgressText'),
+      videoProgressPct: document.getElementById('videoProgressPct'),
+      videoProgressBar: document.getElementById('videoProgressBar'),
+      downloadMp3Btn: document.getElementById('downloadMp3Btn'),
+      mp3BtnLabel: document.getElementById('mp3BtnLabel'),
+      downloadWavBtn: document.getElementById('downloadWavBtn'),
+      videoPreviewCard: document.getElementById('videoPreviewCard'),
+      videoPreviewEl: document.getElementById('videoPreviewEl'),
+      modeFixedBtn: document.getElementById('modeFixedBtn'),
+      modeClippedBtn: document.getElementById('modeClippedBtn'),
+      playPauseBtn: document.getElementById('playPauseBtn'),
+      playPauseIcon: document.getElementById('playPauseIcon'),
+      playPauseLabel: document.getElementById('playPauseLabel'),
+      stopBtn: document.getElementById('stopBtn'),
+      currentTimeDisplay: document.getElementById('currentTimeDisplay'),
+      totalTimeDisplay: document.getElementById('totalTimeDisplay'),
+      waveformWrap: document.getElementById('waveformWrap'),
+      waveformCanvas: document.getElementById('waveformCanvas'),
+      openGuideBtn: document.getElementById('openGuideBtn'),
+      guideModal: document.getElementById('guideModal'),
+      closeGuideBtn: document.getElementById('closeGuideBtn'),
+      closeGuideOkBtn: document.getElementById('closeGuideOkBtn'),
+      toastContainer: document.getElementById('toastContainer')
+    };
+
+    function showToast(msg, type = 'info') {
+      const colors = {
+        info: 'bg-slate-800 border-slate-700 text-slate-100',
+        success: 'bg-emerald-950/95 border-emerald-500/40 text-emerald-200',
+        error: 'bg-rose-950/95 border-rose-500/40 text-rose-200'
+      };
+      const div = document.createElement('div');
+      div.className = `pointer-events-auto px-4 py-3 rounded-xl border text-xs font-bold shadow-xl transition-all duration-300 ${colors[type] || colors.info}`;
+      div.textContent = msg;
+      el.toastContainer.appendChild(div);
+      setTimeout(() => {
+        div.style.opacity = '0';
+        div.style.transform = 'translateY(8px)';
+        setTimeout(() => div.remove(), 300);
+      }, 4200);
+    }
+
+    function formatTime(sec) {
+      if (!isFinite(sec) || sec < 0) sec = 0;
+      const m = Math.floor(sec / 60);
+      const s = sec % 60;
+      return `${String(m).padStart(2, '0')}:${s.toFixed(1).padStart(4, '0')}`;
+    }
+
+    function ensureAudioContext() {
+      if (!state.audioCtx) {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        state.audioCtx = new AudioCtx();
+      }
+      if (state.audioCtx.state === 'suspended') state.audioCtx.resume();
+      return state.audioCtx;
+    }
+
+    // Core Float Headroom Recovery & Safe Ceiling (-1.5 dBFS)
+    function recoverFloatAudio(decoded) {
+      const ctx = ensureAudioContext();
+      const numCh = decoded.numberOfChannels;
+      const sr = decoded.sampleRate;
+      const len = decoded.length;
+
+      let maxAbs = 0;
+      let clippedSamples = 0;
+      for (let ch = 0; ch < numCh; ch++) {
+        const d = decoded.getChannelData(ch);
+        for (let i = 0; i < len; i++) {
+          const a = d[i] < 0 ? -d[i] : d[i];
+          if (a > maxAbs) maxAbs = a;
+          if (a > 1.0) clippedSamples++;
+        }
+      }
+
+      const origPeakDb = 20 * Math.log10(maxAbs + 1e-12);
+      const targetCeiling = Math.pow(10, -1.5 / 20); // 0.8414 (-1.5 dBFS)
+
+      // Pure linear gain scaling in 32-bit float preserves 100% of the waveform shape with ZERO distortion
+      const gain = maxAbs > targetCeiling ? (targetCeiling / maxAbs) : 1.0;
+
+      const fixedBuf = ctx.createBuffer(numCh, len, sr);
+      const clippedBuf = ctx.createBuffer(numCh, len, sr);
+
+      let newMaxAbs = 0;
+      for (let ch = 0; ch < numCh; ch++) {
+        const src = decoded.getChannelData(ch);
+        const dstFix = fixedBuf.getChannelData(ch);
+        const dstClip = clippedBuf.getChannelData(ch);
+
+        for (let i = 0; i < len; i++) {
+          const s = src[i];
+          // Hard-clipped reference (how Android players clip > 1.0 to 16-bit)
+          dstClip[i] = s > 1.0 ? 1.0 : (s < -1.0 ? -1.0 : s);
+
+          // Cleanly scaled float audio safely under -1.5 dBFS
+          const f = s * gain;
+          const af = f < 0 ? -f : f;
+          if (af > newMaxAbs) newMaxAbs = af;
+          dstFix[i] = f;
+        }
+      }
+
+      const fixedPeakDb = 20 * Math.log10(newMaxAbs + 1e-12);
+      return { fixedBuf, clippedBuf, origPeakDb, fixedPeakDb, clippedSamples, gainDb: 20 * Math.log10(gain) };
+    }
+
+    // Fast Native MP4 Remuxer (MP4Box + Mp4Muxer + WebCodecs AudioEncoder)
+    function extractMp4VideoSamples(arrayBuffer) {
+      return new Promise((resolve, reject) => {
+        if (!window.MP4Box) { reject(new Error('مكتبة MP4Box غير محملة.')); return; }
+        const mp4 = window.MP4Box.createFile();
+        let vTrack = null, description = null, settled = false;
+        const samples = [];
+        const finish = () => {
+          if (settled) return;
+          settled = true;
+          if (!vTrack || samples.length === 0) { reject(new Error('لم يتم العثور على مسار فيديو MP4 مدعوم.')); return; }
+          resolve({ vTrack, description, samples });
+        };
+        mp4.onError = (e) => { if (!settled) { settled = true; reject(new Error('فشل قراءة MP4: ' + e)); } };
+        mp4.onReady = (info) => {
+          vTrack = info.videoTracks && info.videoTracks[0];
+          if (!vTrack) { settled = true; reject(new Error('لا يوجد مسار فيديو في الملف.')); return; }
+          try {
+            const trak = mp4.getTrackById(vTrack.id);
+            const entries = trak && trak.mdia && trak.mdia.minf && trak.mdia.minf.stbl && trak.mdia.minf.stbl.stsd && trak.mdia.minf.stbl.stsd.entries;
+            const DS = window.DataStream || window.MP4Box.DataStream;
+            if (entries && DS) {
+              for (const entry of entries) {
+                const box = entry.avcC || entry.hvcC || entry.vpcC || entry.av1C;
+                if (box) {
+                  const stream = new DS(undefined, 0, DS.BIG_ENDIAN);
+                  box.write(stream);
+                  description = new Uint8Array(stream.buffer, 8);
+                  break;
+                }
+              }
+            }
+          } catch (e) {}
+          mp4.setExtractionOptions(vTrack.id, null, { nbSamples: Math.max(1000, vTrack.nb_samples || 10000) });
+          mp4.start();
+        };
+        mp4.onSamples = (id, user, batch) => {
+          for (const s of batch) samples.push(s);
+          if (vTrack && vTrack.nb_samples && samples.length >= vTrack.nb_samples) finish();
+        };
+        const ab = arrayBuffer.slice(0);
+        ab.fileStart = 0;
+        mp4.appendBuffer(ab);
+        mp4.flush();
+        setTimeout(finish, 150);
+      });
+    }
+
+    function mapVideoCodecForMuxer(codecStr) {
+      const c = (codecStr || '').toLowerCase();
+      if (c.startsWith('avc1') || c.startsWith('avc3')) return 'avc';
+      if (c.startsWith('hvc1') || c.startsWith('hev1')) return 'hevc';
+      if (c.startsWith('vp09')) return 'vp9';
+      if (c.startsWith('av01')) return 'av1';
+      return 'avc';
+    }
+
+    async function remuxVideoWithAudio(videoFile, audioBuffer, onProgress) {
+      if (!window.Mp4Muxer) throw new Error('مكتبة Mp4Muxer غير محملة.');
+      if (typeof window.AudioEncoder === 'undefined' || typeof window.AudioData === 'undefined') {
+        throw new Error('متصفحك لا يدعم WebCodecs AudioEncoder — استخدم Chrome أو Brave المحدث.');
+      }
+
+      onProgress('جاري قراءة صورة الفيديو الأصلية...', 10);
+      const videoAb = await videoFile.arrayBuffer();
+      const { vTrack, description, samples } = await extractMp4VideoSamples(videoAb);
+      const muxVideoCodec = mapVideoCodecForMuxer(vTrack.codec);
+
+      const sr = audioBuffer.sampleRate;
+      const numCh = Math.min(2, audioBuffer.numberOfChannels);
+      let audioEncCodec = 'mp4a.40.2', muxAudioCodec = 'aac';
+      try {
+        const sup = await AudioEncoder.isConfigSupported({ codec: 'mp4a.40.2', sampleRate: sr, numberOfChannels: numCh, bitrate: 160000 });
+        if (!sup || !sup.supported) { audioEncCodec = 'opus'; muxAudioCodec = 'opus'; }
+      } catch (e) { audioEncCodec = 'opus'; muxAudioCodec = 'opus'; }
+
+      const vWidth = vTrack.video ? vTrack.video.width : (vTrack.track_width || 1280);
+      const vHeight = vTrack.video ? vTrack.video.height : (vTrack.track_height || 720);
+
+      const muxer = new window.Mp4Muxer.Muxer({
+        target: new window.Mp4Muxer.ArrayBufferTarget(),
+        fastStart: 'in-memory',
+        firstTimestampBehavior: 'offset',
+        video: { codec: muxVideoCodec, width: vWidth, height: vHeight },
+        audio: { codec: muxAudioCodec, numberOfChannels: numCh, sampleRate: sr }
+      });
+
+      const firstMeta = description
+        ? { decoderConfig: { codec: vTrack.codec, codedWidth: vWidth, codedHeight: vHeight, description } }
+        : { decoderConfig: { codec: vTrack.codec, codedWidth: vWidth, codedHeight: vHeight } };
+
+      for (let i = 0; i < samples.length; i++) {
+        const s = samples[i];
+        const tsUs = Math.round((s.cts * 1e6) / s.timescale);
+        const durUs = Math.max(1, Math.round((s.duration * 1e6) / s.timescale));
+        const ctoUs = Math.round(((s.cts - s.dts) * 1e6) / s.timescale);
+        muxer.addVideoChunkRaw(s.data instanceof Uint8Array ? s.data : new Uint8Array(s.data), s.is_sync ? 'key' : 'delta', tsUs, durUs, i === 0 ? firstMeta : undefined, ctoUs);
+        if (i % 500 === 0) {
+          onProgress('جاري نسخ الفيديو بنفس الجودة...', 20 + Math.round((i / samples.length) * 25));
+          await new Promise(r => setTimeout(r, 0));
+        }
+      }
+
+      onProgress('جاري دمج الصوت السليم...', 45);
+      let encError = null;
+      const encoder = new AudioEncoder({
+        output: (chunk, meta) => muxer.addAudioChunk(chunk, meta),
+        error: (err) => { encError = err; }
+      });
+      encoder.configure({ codec: audioEncCodec, sampleRate: sr, numberOfChannels: numCh, bitrate: 160000 });
+
+      const totalFrames = audioBuffer.length;
+      const chunkFrames = Math.floor(sr * 0.5);
+      const chData = [];
+      for (let c = 0; c < numCh; c++) chData.push(audioBuffer.getChannelData(c));
+
+      for (let offset = 0; offset < totalFrames; offset += chunkFrames) {
+        if (encError) throw encError;
+        const count = Math.min(chunkFrames, totalFrames - offset);
+        const planar = new Float32Array(count * numCh);
+        for (let c = 0; c < numCh; c++) planar.set(chData[c].subarray(offset, offset + count), c * count);
+        const ad = new AudioData({ format: 'f32-planar', sampleRate: sr, numberOfFrames: count, numberOfChannels: numCh, timestamp: Math.round((offset * 1e6) / sr), data: planar });
+        encoder.encode(ad);
+        ad.close();
+        if (offset % (chunkFrames * 4) === 0) {
+          onProgress('جاري دمج الصوت السليم مع الفيديو...', 45 + Math.round((offset / totalFrames) * 50));
+          await new Promise(r => setTimeout(r, 0));
+        }
+      }
+
+      await encoder.flush();
+      encoder.close();
+      if (encError) throw encError;
+
+      onProgress('جاري إنهاء ملف MP4...', 98);
+      muxer.finalize();
+      return muxer.target.buffer;
+    }
+
+    // Export WAV & MP3
+    function encodeWav(audioBuffer) {
+      const numCh = audioBuffer.numberOfChannels, sr = audioBuffer.sampleRate, len = audioBuffer.length;
+      const blockAlign = numCh * 2, dataSize = len * blockAlign;
+      const buffer = new ArrayBuffer(44 + dataSize);
+      const view = new DataView(buffer);
+      const writeStr = (off, str) => { for (let i = 0; i < str.length; i++) view.setUint8(off + i, str.charCodeAt(i)); };
+      writeStr(0, 'RIFF'); view.setUint32(4, 36 + dataSize, true);
+      writeStr(8, 'WAVE'); writeStr(12, 'fmt '); view.setUint32(16, 16, true);
+      view.setUint16(20, 1, true); view.setUint16(22, numCh, true);
+      view.setUint32(24, sr, true); view.setUint32(28, sr * blockAlign, true);
+      view.setUint16(32, blockAlign, true); view.setUint16(34, 16, true);
+      writeStr(36, 'data'); view.setUint32(40, dataSize, true);
+      const channels = [];
+      for (let c = 0; c < numCh; c++) channels.push(audioBuffer.getChannelData(c));
+      let offset = 44;
+      for (let i = 0; i < len; i++) {
+        for (let c = 0; c < numCh; c++) {
+          let s = channels[c][i];
+          if (s > 1) s = 1; else if (s < -1) s = -1;
+          view.setInt16(offset, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+          offset += 2;
+        }
+      }
+      return new Blob([buffer], { type: 'audio/wav' });
+    }
+
+    async function encodeMp3Async(audioBuffer) {
+      if (!window.lamejs) throw new Error('lamejs_unavailable');
+      const numCh = Math.min(2, audioBuffer.numberOfChannels);
+      const sr = audioBuffer.sampleRate, len = audioBuffer.length;
+      const mp3enc = new window.lamejs.Mp3Encoder(numCh, sr, 192);
+      const mp3Data = [];
+      const leftF = audioBuffer.getChannelData(0);
+      const rightF = numCh > 1 ? audioBuffer.getChannelData(1) : null;
+      const blockSize = 1152 * 40;
+      const toInt16 = (arr, start, count) => {
+        const out = new Int16Array(count);
+        for (let i = 0; i < count; i++) {
+          let s = arr[start + i];
+          if (s > 1) s = 1; else if (s < -1) s = -1;
+          out[i] = s < 0 ? s * 0x8000 : s * 0x7fff;
+        }
+        return out;
+      };
+      for (let i = 0; i < len; i += blockSize) {
+        const count = Math.min(blockSize, len - i);
+        const lChunk = toInt16(leftF, i, count);
+        const buf = numCh === 2 ? mp3enc.encodeBuffer(lChunk, toInt16(rightF, i, count)) : mp3enc.encodeBuffer(lChunk);
+        if (buf.length > 0) mp3Data.push(buf);
+        el.mp3BtnLabel.textContent = `جاري الحفظ ${Math.min(99, Math.round((i / len) * 100))}%...`;
+        await new Promise(r => setTimeout(r, 0));
+      }
+      const endBuf = mp3enc.flush();
+      if (endBuf.length > 0) mp3Data.push(endBuf);
+      return new Blob(mp3Data, { type: 'audio/mpeg' });
+    }
+
+    function triggerDownload(blob, ext) {
+      const base = (state.file ? state.file.name : 'audio').replace(/\.[^/.]+$/, '');
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${base}_fixed.${ext}`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 5000);
+    }
+
+    // Playback & Waveform
+    function drawWaveform() {
+      const canvas = el.waveformCanvas;
+      const buf = state.playMode === 'fixed' ? state.fixedBuffer : state.clippedBuffer;
+      if (!buf || !canvas) return;
+      const dpr = window.devicePixelRatio || 1;
+      const rect = canvas.getBoundingClientRect();
+      if (rect.width === 0) return;
+
+      canvas.width = Math.floor(rect.width * dpr);
+      canvas.height = Math.floor(rect.height * dpr);
+      const ctx = canvas.getContext('2d');
+      ctx.scale(dpr, dpr);
+
+      const W = rect.width, H = rect.height, mid = H / 2;
+      ctx.clearRect(0, 0, W, H);
+      ctx.strokeStyle = '#1e293b'; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(0, mid); ctx.lineTo(W, mid); ctx.stroke();
+
+      const data = buf.getChannelData(0);
+      const step = Math.max(1, Math.floor(data.length / W));
+      ctx.fillStyle = state.playMode === 'fixed' ? '#10b981' : '#f43f5e';
+      for (let x = 0; x < W; x++) {
+        const start = x * step;
+        let min = 1.0, max = -1.0;
+        const end = Math.min(data.length, start + step);
+        for (let j = start; j < end; j++) { const v = data[j]; if (v < min) min = v; if (v > max) max = v; }
+        ctx.fillRect(x, mid - max * (mid - 8), 1, Math.max(1, (mid - min * (mid - 8)) - (mid - max * (mid - 8))));
+      }
+
+      const px = Math.min(W, Math.max(0, (getCurrentTime() / buf.duration) * W));
+      ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(px, 0); ctx.lineTo(px, H); ctx.stroke();
+    }
+
+    function getCurrentTime() {
+      if (!state.fixedBuffer) return 0;
+      if (!state.isPlaying) return state.playOffset;
+      return Math.min(state.fixedBuffer.duration, state.playOffset + (state.audioCtx.currentTime - state.playStartTime));
+    }
+
+    function stopAudio(reset = false) {
+      if (state.sourceNode) {
+        try { state.sourceNode.onended = null; state.sourceNode.stop(); state.sourceNode.disconnect(); } catch (e) {}
+        state.sourceNode = null;
+      }
+      if (state.rafId) { cancelAnimationFrame(state.rafId); state.rafId = null; }
+      if (state.isPlaying) state.playOffset = reset ? 0 : getCurrentTime();
+      else if (reset) state.playOffset = 0;
+      state.isPlaying = false;
+      if (state.isVideo && el.videoPreviewEl) {
+        el.videoPreviewEl.pause();
+        if (reset) el.videoPreviewEl.currentTime = 0;
+      }
+      el.currentTimeDisplay.textContent = formatTime(getCurrentTime());
+      el.playPauseLabel.textContent = 'تشغيل';
+      el.playPauseIcon.setAttribute('data-lucide', 'play');
+      if (window.lucide) window.lucide.createIcons();
+      drawWaveform();
+    }
+
+    function startAudioAt(offsetSec) {
+      if (!state.fixedBuffer) return;
+      stopAudio(false);
+      const ctx = ensureAudioContext();
+      const buf = state.playMode === 'fixed' ? state.fixedBuffer : state.clippedBuffer;
+      const safe = Math.max(0, Math.min(buf.duration - 0.01, offsetSec));
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+      src.connect(ctx.destination);
+      src.onended = () => { if (state.sourceNode === src) stopAudio(true); };
+      state.sourceNode = src;
+      state.playOffset = safe;
+      state.playStartTime = ctx.currentTime;
+      state.isPlaying = true;
+      src.start(0, safe);
+      if (state.isVideo && el.videoPreviewEl) {
+        el.videoPreviewEl.currentTime = safe;
+        el.videoPreviewEl.play().catch(() => {});
+      }
+      el.playPauseLabel.textContent = 'إيقاف مؤقت';
+      el.playPauseIcon.setAttribute('data-lucide', 'pause');
+      if (window.lucide) window.lucide.createIcons();
+      tick();
+    }
+
+    function tick() {
+      if (!state.isPlaying) return;
+      el.currentTimeDisplay.textContent = formatTime(getCurrentTime());
+      drawWaveform();
+      state.rafId = requestAnimationFrame(tick);
+    }
+
+    function setPlayMode(mode) {
+      if (state.playMode === mode) return;
+      const was = state.isPlaying, cur = getCurrentTime();
+      state.playMode = mode;
+      if (mode === 'fixed') {
+        el.modeFixedBtn.className = 'px-3.5 py-1.5 rounded-lg text-xs font-bold transition bg-emerald-600 text-white';
+        el.modeClippedBtn.className = 'px-3.5 py-1.5 rounded-lg text-xs font-bold transition text-slate-400 hover:text-white';
+      } else {
+        el.modeClippedBtn.className = 'px-3.5 py-1.5 rounded-lg text-xs font-bold transition bg-rose-600 text-white';
+        el.modeFixedBtn.className = 'px-3.5 py-1.5 rounded-lg text-xs font-bold transition text-slate-400 hover:text-white';
+      }
+      if (was) startAudioAt(cur);
+      else drawWaveform();
+    }
+
+    async function handleFile(file) {
+      if (!file) return;
+      stopAudio(true);
+      if (state.videoUrl) { URL.revokeObjectURL(state.videoUrl); state.videoUrl = null; }
+      state.file = file;
+      state.isVideo = file.type.startsWith('video/') || /\.(mp4|mov|m4v)$/i.test(file.name);
+
+      el.uploadSection.classList.add('hidden');
+      el.workspaceSection.classList.add('hidden');
+      el.loadingSection.classList.remove('hidden');
+
+      try {
+        const ctx = ensureAudioContext();
+        const ab = await file.arrayBuffer();
+        const decoded = await ctx.decodeAudioData(ab.slice(0));
+        const res = recoverFloatAudio(decoded);
+
+        state.fixedBuffer = res.fixedBuf;
+        state.clippedBuffer = res.clippedBuf;
+
+        el.fileNameDisplay.textContent = file.name;
+        el.fileDurationDisplay.textContent = formatTime(decoded.duration);
+        el.totalTimeDisplay.textContent = formatTime(decoded.duration);
+        el.fileMetaDisplay.textContent = `${decoded.sampleRate} Hz • ${decoded.numberOfChannels === 1 ? 'Mono' : 'Stereo'}`;
+
+        const sign = res.origPeakDb >= 0 ? '+' : '';
+        el.statOrigPeak.textContent = `${sign}${res.origPeakDb.toFixed(2)} dB`;
+        el.statOrigPeak.className = res.origPeakDb > 0
+          ? 'text-sm sm:text-base font-extrabold font-mono-num text-rose-400 mt-0.5'
+          : 'text-sm sm:text-base font-extrabold font-mono-num text-slate-200 mt-0.5';
+        el.statClipped.textContent = res.clippedSamples.toLocaleString('en-US');
+        el.statFixedPeak.textContent = `${res.fixedPeakDb.toFixed(2)} dB`;
+
+        if (res.clippedSamples > 0) {
+          el.diagnosisBanner.textContent = `تم اكتشاف ${res.clippedSamples.toLocaleString('en-US')} عينة متعدية السقف (حتى ${sign}${res.origPeakDb.toFixed(2)} dB)! تم خفض المستوى بـ ${res.gainDb.toFixed(2)} dB في وضع Float بنجاح وأصبح الصوت نضيفاً بالكامل بدون أي زنة أو قص.`;
+        } else {
+          el.diagnosisBanner.textContent = `تم ضبط قمة الصوت بأمان عند ${res.fixedPeakDb.toFixed(2)} dB وجاهز للتحميل بجودة عالية.`;
+        }
+
+        if (state.isVideo) {
+          state.videoUrl = URL.createObjectURL(file);
+          el.videoPreviewEl.src = state.videoUrl;
+          el.videoPreviewCard.classList.remove('hidden');
+          el.videoExportBox.classList.remove('hidden');
+          el.videoProgressWrap.classList.add('hidden');
+          el.fileTypeIcon.innerHTML = '<i data-lucide="file-video" class="w-5 h-5"></i>';
+          el.downloadMp3Btn.className = 'inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-100 text-xs sm:text-sm font-bold border border-slate-700 transition';
+        } else {
+          el.videoPreviewCard.classList.add('hidden');
+          el.videoExportBox.classList.add('hidden');
+          el.fileTypeIcon.innerHTML = '<i data-lucide="file-audio" class="w-5 h-5"></i>';
+          el.downloadMp3Btn.className = 'inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-bold shadow-lg shadow-emerald-950/50 transition';
+        }
+
+        el.loadingSection.classList.add('hidden');
+        el.workspaceSection.classList.remove('hidden');
+        if (window.lucide) window.lucide.createIcons();
+        requestAnimationFrame(() => drawWaveform());
+        showToast('تم إصلاح مستوى الصوت بنجاح! تقدر تسمعه وتحمّله دلوقتي.', 'success');
+      } catch (err) {
+        console.error(err);
+        el.loadingSection.classList.add('hidden');
+        el.uploadSection.classList.remove('hidden');
+        showToast('تعذر قراءة الملف: ' + (err.message || err), 'error');
+      }
+    }
+
+    // Listeners
+    el.fileInput.addEventListener('change', (e) => { if (e.target.files && e.target.files[0]) handleFile(e.target.files[0]); });
+    el.dropZone.addEventListener('dragover', (e) => { e.preventDefault(); el.dropZone.classList.add('border-emerald-400', 'bg-slate-800/80'); });
+    el.dropZone.addEventListener('dragleave', () => { el.dropZone.classList.remove('border-emerald-400', 'bg-slate-800/80'); });
+    el.dropZone.addEventListener('drop', (e) => {
+      e.preventDefault();
+      el.dropZone.classList.remove('border-emerald-400', 'bg-slate-800/80');
+      if (e.dataTransfer.files && e.dataTransfer.files[0]) handleFile(e.dataTransfer.files[0]);
+    });
+    el.changeFileBtn.addEventListener('click', () => {
+      stopAudio(true);
+      el.fileInput.value = '';
+      el.workspaceSection.classList.add('hidden');
+      el.uploadSection.classList.remove('hidden');
+    });
+    el.modeFixedBtn.addEventListener('click', () => setPlayMode('fixed'));
+    el.modeClippedBtn.addEventListener('click', () => setPlayMode('clipped'));
+    el.playPauseBtn.addEventListener('click', () => {
+      if (!state.fixedBuffer) return;
+      if (state.isPlaying) stopAudio(false); else startAudioAt(state.playOffset);
+    });
+    el.stopBtn.addEventListener('click', () => stopAudio(true));
+    el.waveformWrap.addEventListener('click', (e) => {
+      if (!state.fixedBuffer) return;
+      const rect = el.waveformCanvas.getBoundingClientRect();
+      startAudioAt(Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width)) * state.fixedBuffer.duration);
+    });
+    window.addEventListener('resize', () => { if (state.fixedBuffer) drawWaveform(); });
+
+    el.downloadVideoBtn.addEventListener('click', async () => {
+      if (!state.isVideo || !state.file || !state.fixedBuffer || state.isExportingVideo) return;
+      state.isExportingVideo = true;
+      el.downloadVideoBtn.disabled = true;
+      el.videoBtnLabel.textContent = 'جاري تجهيز الفيديو السليم...';
+      try {
+        const outBuf = await remuxVideoWithAudio(state.file, state.fixedBuffer, (txt, pct) => {
+          el.videoProgressWrap.classList.remove('hidden');
+          el.videoProgressText.textContent = txt;
+          el.videoProgressPct.textContent = `${Math.round(pct)}%`;
+          el.videoProgressBar.style.width = `${Math.round(pct)}%`;
+        });
+        el.videoProgressPct.textContent = '100%';
+        el.videoProgressBar.style.width = '100%';
+        triggerDownload(new Blob([outBuf], { type: 'video/mp4' }), 'mp4');
+        showToast('تم تحميل الفيديو بالصوت السليم (MP4) بنجاح!', 'success');
+      } catch (err) {
+        console.error(err);
+        showToast('تعذر دمج الفيديو: ' + (err.message || err), 'error');
+        el.videoProgressWrap.classList.add('hidden');
+      } finally {
+        state.isExportingVideo = false;
+        el.downloadVideoBtn.disabled = false;
+        el.videoBtnLabel.textContent = 'تحميل الفيديو بالصوت السليم (MP4 بنفس الجودة)';
+      }
+    });
+
+    el.downloadWavBtn.addEventListener('click', () => {
+      if (!state.fixedBuffer) return;
+      triggerDownload(encodeWav(state.fixedBuffer), 'wav');
+      showToast('تم تحميل الصوت السليم (WAV).', 'success');
+    });
+
+    el.downloadMp3Btn.addEventListener('click', async () => {
+      if (!state.fixedBuffer) return;
+      el.downloadMp3Btn.disabled = true;
+      el.mp3BtnLabel.textContent = 'جاري تجهيز MP3...';
+      try {
+        const blob = await encodeMp3Async(state.fixedBuffer);
+        triggerDownload(blob, 'mp3');
+        showToast('تم تحميل الصوت السليم (MP3).', 'success');
+      } catch (err) {
+        triggerDownload(encodeWav(state.fixedBuffer), 'wav');
+        showToast('تم التحميل بصيغة WAV.', 'info');
+      } finally {
+        el.downloadMp3Btn.disabled = false;
+        el.mp3BtnLabel.textContent = 'تحميل الصوت السليم (MP3)';
+      }
+    });
+
+    el.openGuideBtn.addEventListener('click', () => el.guideModal.classList.remove('hidden'));
+    el.closeGuideBtn.addEventListener('click', () => el.guideModal.classList.add('hidden'));
+    el.closeGuideOkBtn.addEventListener('click', () => el.guideModal.classList.add('hidden'));
+    el.guideModal.addEventListener('click', (e) => { if (e.target === el.guideModal) el.guideModal.classList.add('hidden'); });
+  </script>
+</body>
+</html>
